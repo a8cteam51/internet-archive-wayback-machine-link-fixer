@@ -19,8 +19,8 @@ if ( ! function_exists( 'iawmlf_e2e_query_loop_posts' ) ) {
 	/**
 	 * Label => the outbound URLs that post links to.
 	 *
-	 * Two links each, all six distinct, so the spec can prove a post's span
-	 * carries all of that post's links and none of any other post's.
+	 * Two links each, all six distinct, so the spec can prove the page data
+	 * carries the links of every post.
 	 *
 	 * @return array<string, array<int, string>>
 	 */

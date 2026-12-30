@@ -292,7 +292,7 @@ class Test_Content_Scanner extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * @testdox The link payload span must not be injected while a scan renders content. (S126)
+	 * @testdox No link data should be collected for the front end script while a scan renders content. (S126)
 	 *
 	 * @return void
 	 */
@@ -303,8 +303,17 @@ class Test_Content_Scanner extends \WP_UnitTestCase {
 			array( 'post_content' => '<!-- wp:paragraph --><p>A <a href="https://not-from.post/payload">link</a>.</p><!-- /wp:paragraph -->' )
 		);
 
-		// Store links against the post, so the payload span would have something to render.
-		( new WP_Post_Controller() )->process_links_in_content( $post_id );
+		// Store links against the post, so there is link data to collect.
+		$controller = new WP_Post_Controller();
+		$controller->process_links_in_content( $post_id );
+		add_filter( 'the_content', array( $controller, 'collect_loop_link_data' ) );
+
+		$link_data = function () use ( $controller ): string {
+			$controller->enqueue_frontend_script();
+			$controller->add_loop_link_data();
+
+			return implode( '', array_filter( (array) wp_scripts()->get_data( 'iawm-link-fixer-front-link-checker', 'before' ), 'is_string' ) );
+		};
 
 		$rendered_during_scan = null;
 		add_filter(
@@ -320,12 +329,13 @@ class Test_Content_Scanner extends \WP_UnitTestCase {
 		remove_all_filters( 'iawmlf_scan_content' );
 
 		$this->assertIsString( $rendered_during_scan );
-		$this->assertStringNotContainsString( '__iawmlf-post-loop-links', $rendered_during_scan );
+		$this->assertSame( '', $link_data() );
 
-		// Outside a scan the span is still added.
+		// Outside a scan the link data is still collected.
 		$this->assertFalse( Content_Scanner::is_rendering() );
 		$GLOBALS['post'] = get_post( $post_id );
-		$this->assertStringContainsString( '__iawmlf-post-loop-links', apply_filters( 'the_content', get_post_field( 'post_content', $post_id ) ) );
+		apply_filters( 'the_content', get_post_field( 'post_content', $post_id ) );
+		$this->assertStringContainsString( trim( wp_json_encode( 'https://not-from.post/payload' ), '"' ), $link_data() );
 		unset( $GLOBALS['post'] );
 	}
 

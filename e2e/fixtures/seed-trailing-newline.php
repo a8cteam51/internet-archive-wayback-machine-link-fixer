@@ -1,7 +1,7 @@
 <?php
 /**
- * E2E seeder for issue #346: the link data span must not change how WordPress
- * formats the content around it.
+ * E2E seeder for issue #346: the plugin must not change how WordPress formats
+ * the post content.
  *
  * Seeds four Classic Editor posts, one per way the content can end. None of
  * them contain block delimiters, which is what keeps wpautop in the the_content
@@ -36,7 +36,7 @@ foreach ( iawmlf_e2e_trailing_newline_options() as $option ) {
 }
 update_option( IAWMLF_E2E_TRAILING_NEWLINE_BACKUP, $backup );
 
-// The span is only rendered when the fixer is doing something with links.
+// The link data is only printed when the fixer is doing something with links.
 update_option( Settings::FIXER_OPTION, Settings::FIXER_OPTION_REPLACE_LINK );
 
 // An exclusion pattern matching our URL would send us down the wrong code path.
@@ -84,7 +84,7 @@ foreach ( $shapes as $key => $shape ) {
 		exit( 1 );
 	}
 
-	// Record the post's links, so there is a payload span to render.
+	// Record the post's links, so there is link data to print.
 	( new WP_Post_Controller() )->process_links_in_content( (int) $post_id );
 
 	$post_ids[] = (int) $post_id;

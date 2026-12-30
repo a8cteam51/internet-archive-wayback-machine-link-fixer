@@ -3,10 +3,10 @@
  * E2E seeder: link data on a query loop page.
  *
  * The front-end script only receives the current post's links through
- * wp_localize_script, so every other post shown in a loop depends entirely on
- * its own payload span. This seeds three posts with two distinct links each,
- * so the spec can prove every post in the loop still emits a span carrying all
- * of that post's links and none of any other post's.
+ * wp_localize_script, so every other post shown in a loop depends on the link
+ * data printed in the footer. This seeds three posts with two distinct broken
+ * links each, so the spec can prove the script gets, and replaces, every link
+ * of every post in the loop.
  *
  * Run via: wp eval-file e2e/fixtures/seed-query-loop-links.php
  */
@@ -33,7 +33,7 @@ foreach ( iawmlf_e2e_query_loop_options() as $option ) {
 }
 update_option( IAWMLF_E2E_QUERY_LOOP_BACKUP, $backup );
 
-// The span is only rendered when the fixer is doing something with links.
+// The link data is only printed when the fixer is doing something with links.
 update_option( Settings::FIXER_OPTION, Settings::FIXER_OPTION_REPLACE_LINK );
 
 // A matching exclusion pattern would send us down the wrong code path.
