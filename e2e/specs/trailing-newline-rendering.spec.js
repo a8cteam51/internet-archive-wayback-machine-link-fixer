@@ -3,13 +3,12 @@ const { execSync } = require( 'child_process' );
 const path = require( 'path' );
 
 /**
- * Issue #346: the link data span must not change how the content around it is
- * formatted.
+ * Issue #346: the plugin must not change how the post content is formatted.
  *
- * The span used to be appended inside the block content, before wpautop ran.
- * wpautop then saw the content's trailing newline as no longer trailing and
- * turned it into a visible <br />. It is now appended on the_content at
- * priority 12, after wpautop, so there is nothing left for wpautop to react to.
+ * The plugin used to append a link data span inside the block content, before
+ * wpautop ran. wpautop then saw the content's trailing newline as no longer
+ * trailing and turned it into a visible <br />. The plugin now prints the link
+ * data in the footer and adds nothing to the content.
  *
  * Only Classic Editor content can show this: do_blocks() unhooks wpautop for
  * anything containing block delimiters.
@@ -18,7 +17,8 @@ const path = require( 'path' );
 const PLUGIN_DIR = 'wp-content/plugins/internet-archive-wayback-machine-link-fixer';
 const REPO_ROOT = path.join( __dirname, '../..' );
 
-const SPAN = '.__iawmlf-post-loop-links';
+const SPAN = '[data-iawmlf-links]';
+const LINK = 'https://example.com/iawmlf-e2e-346';
 
 function wpCli( command ) {
 	return execSync(
@@ -63,6 +63,27 @@ function seed() {
 }
 
 /**
+ * Asserts the plugin handed the post's link to the front-end script, and added nothing to the content.
+ *
+ * @param {import('@playwright/test').Page} page The page.
+ *
+ * @return {Promise<void>}
+ */
+async function expectLinkDataOutsideTheContent( page ) {
+	const hrefs = await page.evaluate( () =>
+		[
+			...JSON.parse( window.iawmlfArchivedLinks.links ),
+			...( window.iawmlfLoopLinks || [] ),
+		].map( ( link ) => link.href )
+	);
+
+	// The post has link data, so the case under test is actually exercised.
+	expect( hrefs ).toContain( LINK );
+
+	await expect( page.locator( SPAN ) ).toHaveCount( 0 );
+}
+
+/**
  * The rendered HTML of the element that holds the post's final marker word.
  *
  * Locating by the marker rather than by a theme class keeps this independent of
@@ -101,8 +122,7 @@ test.describe( 'trailing newline rendering (#346)', () => {
 	} ) => {
 		await page.goto( seeded.trailingNewline.url );
 
-		// The span is on the page, so the case under test is actually exercised.
-		await expect( page.locator( SPAN ) ).toHaveCount( 1 );
+		await expectLinkDataOutsideTheContent( page );
 
 		const html = await markerElementHtml(
 			page,
@@ -111,26 +131,23 @@ test.describe( 'trailing newline rendering (#346)', () => {
 		expect( html ).not.toContain( '<br>' );
 	} );
 
-	test( 'content ending in blank lines does not gain a line break or an empty paragraph', async ( {
+	test( 'content ending in blank lines does not gain a line break', async ( {
 		page,
 	} ) => {
 		await page.goto( seeded.blankLines.url );
 
-		await expect( page.locator( SPAN ) ).toHaveCount( 1 );
+		await expectLinkDataOutsideTheContent( page );
 
 		const html = await markerElementHtml( page, seeded.blankLines.marker );
 		expect( html ).not.toContain( '<br>' );
-
-		// wpautop used to wrap the bare span in a paragraph of its own.
-		await expect( page.locator( `p > ${ SPAN }` ) ).toHaveCount( 0 );
 	} );
 
-	test( 'content ending in a block level element keeps the span out of a paragraph', async ( {
+	test( 'content ending in a block level element does not gain a line break', async ( {
 		page,
 	} ) => {
 		await page.goto( seeded.blockLevel.url );
 
-		await expect( page.locator( SPAN ) ).toHaveCount( 1 );
+		await expectLinkDataOutsideTheContent( page );
 
 		// This shape's marker is the last list item, not a paragraph.
 		const html = await markerElementHtml(
@@ -139,8 +156,6 @@ test.describe( 'trailing newline rendering (#346)', () => {
 			'li'
 		);
 		expect( html ).not.toContain( '<br>' );
-
-		await expect( page.locator( `p > ${ SPAN }` ) ).toHaveCount( 0 );
 	} );
 
 	test( "a line break the author wrote is still rendered", async ( {
@@ -148,7 +163,7 @@ test.describe( 'trailing newline rendering (#346)', () => {
 	} ) => {
 		await page.goto( seeded.authoredBreak.url );
 
-		await expect( page.locator( SPAN ) ).toHaveCount( 1 );
+		await expectLinkDataOutsideTheContent( page );
 
 		// The paragraph holds both lines, so read the marker's parent.
 		const paragraph = page

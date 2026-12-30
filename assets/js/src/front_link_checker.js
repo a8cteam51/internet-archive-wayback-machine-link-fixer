@@ -7,7 +7,16 @@
 /**
  * Get all the links from the localized object
  */
-let allLinks = JSON.parse(iawmlfArchivedLinks.links);
+const allLinks = JSON.parse(iawmlfArchivedLinks.links);
+
+// Add the links of the other posts on the page, which the server prints before this script.
+if (Array.isArray(window.iawmlfLoopLinks)) {
+	window.iawmlfLoopLinks.forEach((link) => {
+		if (!allLinks.some(e => e.id === link.id)) {
+			allLinks.push(link);
+		}
+	});
+}
 
 /**
  * Delays between checking the links
@@ -62,9 +71,6 @@ const initObservers = () => {
 				// Check if new nodes were added
 				mutation.addedNodes.forEach(node => {
 					if (node.nodeType === Node.ELEMENT_NODE) {
-						// Update the links
-						allLinks = getRenderedLinks();
-
 						// If a new link is added, observe it
 						if (node.tagName === 'A') {
 							linkObserver.observe(node);
@@ -93,58 +99,11 @@ const initObservers = () => {
 
 
 /**
- * Get all links from the loop items on the page.
- *
- * @returns {Array}
- */
-const getRenderedLinks = () => {
-
-	/**
-	 * Adds an array of links to the allLinks array
-	 * @param {Array} links The links to add
-	 * @returns {void}
-	 */
-	const addLinks = (links) => {
-		// If we dont have an array or its empty, return
-		if (links === null || links === undefined || links.length === 0) {
-			return;
-		}
-
-		// Iterate through all the links.
-		links.forEach((link) => {
-			// If link.id is not in the links array, add it
-			if (!allLinks.some(e => e.id === link.id)) {
-				allLinks.push(link);
-			}
-		});
-	}
-
-	// Look for all loop data nodes with '__iawmlf-post-loop-links' class
-	const loopLinks = document.querySelectorAll('.__iawmlf-post-loop-links[data-iawmlf-links]');
-
-	// Get the links from the loop data attribute.
-	loopLinks.forEach((loopLink) => {
-		try {
-			const links = JSON.parse(loopLink.getAttribute('data-iawmlf-links'));
-			addLinks(links);
-		} catch (e) {
-			// Do nothing.
-		}
-	});
-
-
-	return allLinks;
-}
-
-/**
  * Create an instance of the IntersectionObserver for the links
  *
  * @returns {void}
  */
 const linkObserver = new IntersectionObserver((links, observer) => {
-
-	// Update the links
-	allLinks = getRenderedLinks();
 
 	links.forEach(entry => {
 		if (entry.isIntersecting) {
@@ -267,6 +226,28 @@ const normaliseHref = (href) => {
 	}
 };
 
+/**
+ * The hosts that serve Wayback Machine snapshots.
+ */
+const archiveHosts = ['web.archive.org', 'web-wp.archive.org'];
+
+/**
+ * Checks if an address is a Wayback Machine snapshot, the only address a link can change to.
+ *
+ * @param {string} url The address to check
+ * @returns {boolean} If the address is a snapshot
+ */
+const isArchiveUrl = (url) => {
+	try {
+		const parsed = new URL(url);
+
+		return ['http:', 'https:'].includes(parsed.protocol)
+			&& archiveHosts.includes(parsed.host)
+			&& parsed.pathname.startsWith('/web/');
+	} catch (e) {
+		return false;
+	}
+};
 
 /**
  * Adds the data attributes to a link.
@@ -297,7 +278,9 @@ const addDataAttributes = (link) => {
 			// Only 'replace_link' swaps the href; 'check_only' records the check but leaves the link untouched.
 			if (link.broken && linkCheckSettings.fixerOption === 'replace_link') {
 				currentLink.classList.add('iawmlf-broken-link');
-				currentLink.href = '' !== link.archived_href ? link.archived_href : href;
+				if (isArchiveUrl(link.archived_href)) {
+					currentLink.href = link.archived_href;
+				}
 			}
 		}
 	}

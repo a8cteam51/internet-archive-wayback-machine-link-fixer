@@ -21,6 +21,13 @@ use Internet_Archive\Wayback_Machine_Link_Fixer\WP_Post\WP_Post_Controller;
 class Test_WP_Post_Controller extends \WP_UnitTestCase {
 
 	/**
+	 * Collects the link data of the content each test renders.
+	 *
+	 * @var WP_Post_Controller
+	 */
+	private $controller;
+
+	/**
 	 * On set_up, clear all used filters and hooks
 	 *
 	 * @return void
@@ -40,6 +47,9 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 		wp_default_scripts( $GLOBALS['wp_scripts'] );
 
 		parent::set_up();
+
+		$this->controller = new WP_Post_Controller();
+		add_filter( 'the_content', array( $this->controller, 'collect_loop_link_data' ) );
 	}
 
 	/**
@@ -647,7 +657,7 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * @testdox When an option is selected to fix links, it should be rendered out the HTML.
+	 * @testdox When an option is selected to fix links, the link data should be handed to the front end script.
 	 *
 	 * @since 1.3.1
 	 *
@@ -671,16 +681,18 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 		$GLOBALS['post'] = get_post( $post_id );
 
 		// Render the content, the way a theme does.
-		$rendered = apply_filters( 'the_content', $GLOBALS['post']->post_content );
+		apply_filters( 'the_content', $GLOBALS['post']->post_content );
 
-		// Check contains the link data script tag.
-		$this->assertStringContainsString( '__iawmlf-post-loop-links', $rendered );
+		$hrefs = array_column( (array) $this->get_loop_link_data(), 'href' );
+
+		$this->assertContains( 'https://from.post/content', $hrefs );
+		$this->assertContains( 'https://from.post/content_twice', $hrefs );
 
 		unset( $GLOBALS['post'] );
 	}
 
 	/**
-	 * @testdox If a post is in the excluded posts list, the link data attribute should not be rendered in the block output.
+	 * @testdox If a post is in the excluded posts list, its link data should not be handed to the front end script.
 	 *
 	 * @return void
 	 */
@@ -705,10 +717,9 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 		\update_option( Settings::LINK_FIXER_EXCLUDED_POSTS, array( $post_id ) );
 
 		// Render the content, the way a theme does.
-		$rendered = apply_filters( 'the_content', $GLOBALS['post']->post_content );
+		apply_filters( 'the_content', $GLOBALS['post']->post_content );
 
-		// Check does NOT contain the link data script tag.
-		$this->assertStringNotContainsString( '__iawmlf-post-loop-links', $rendered );
+		$this->assertNull( $this->get_loop_link_data() );
 
 		// Clean up.
 		unset( $GLOBALS['post'] );
@@ -716,7 +727,7 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * @testdox When a link matches a global exclusion pattern, it should not appear in the link data attribute output.
+	 * @testdox When a link matches a global exclusion pattern, it should not appear in the link data output.
 	 *
 	 * @return void
 	 */
@@ -742,14 +753,11 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 		$GLOBALS['post'] = get_post( $post_id );
 
 		// Render the content, the way a theme does.
-		$rendered = apply_filters( 'the_content', $GLOBALS['post']->post_content );
+		apply_filters( 'the_content', $GLOBALS['post']->post_content );
 
-		// The link data span should be present (we still have one non-excluded link).
-		$this->assertStringContainsString( '__iawmlf-post-loop-links', $rendered );
-
-		$links_data = $this->extract_link_data_from_rendered( $rendered );
-		$this->assertNotNull( $links_data, 'Should find the link data span in rendered output.' );
-		$this->assertIsArray( $links_data );
+		// The link data should be present (we still have one non-excluded link).
+		$links_data = $this->get_loop_link_data();
+		$this->assertNotNull( $links_data, 'The front end script should be handed link data.' );
 
 		// Collect all hrefs from the links data.
 		$hrefs = array_column( $links_data, 'href' );
@@ -789,9 +797,9 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 		$repository->upsert( $excluded->set_excluded() );
 
 		$GLOBALS['post'] = get_post( $post_id );
-		$rendered        = apply_filters( 'the_content', $GLOBALS['post']->post_content );
+		apply_filters( 'the_content', $GLOBALS['post']->post_content );
 
-		$hrefs = array_column( (array) $this->extract_link_data_from_rendered( $rendered ), 'href' );
+		$hrefs = array_column( (array) $this->get_loop_link_data(), 'href' );
 
 		$this->assertNotContains( 'https://flag-excluded.com/page', $hrefs, 'A flagged link should not appear in link data.' );
 		$this->assertContains( 'https://flag-allowed.com/page', $hrefs, 'A link without the flag should appear in link data.' );
@@ -800,7 +808,7 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * @testdox When a link matches a global exclusion pattern and another does not, only the non-excluded link should appear in the link data attribute output.
+	 * @testdox When a link matches a global exclusion pattern and another does not, only the non-excluded link should appear in the link data output.
 	 *
 	 * @return void
 	 */
@@ -826,14 +834,11 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 		$GLOBALS['post'] = get_post( $post_id );
 
 		// Render the content, the way a theme does.
-		$rendered = apply_filters( 'the_content', $GLOBALS['post']->post_content );
+		apply_filters( 'the_content', $GLOBALS['post']->post_content );
 
-		// The link data span should be present (we still have one non-excluded link).
-		$this->assertStringContainsString( '__iawmlf-post-loop-links', $rendered );
-
-		$links_data = $this->extract_link_data_from_rendered( $rendered );
-		$this->assertNotNull( $links_data, 'Should find the link data span in rendered output.' );
-		$this->assertIsArray( $links_data );
+		// The link data should be present (we still have one non-excluded link).
+		$links_data = $this->get_loop_link_data();
+		$this->assertNotNull( $links_data, 'The front end script should be handed link data.' );
 
 		// Should only have 1 link (the non-excluded one).
 		$this->assertCount( 1, $links_data, 'Only the non-excluded link should be in the data.' );
@@ -853,7 +858,7 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * @testdox When an option is selected to do nothing, it should not render out the HTML link output.
+	 * @testdox When an option is selected to do nothing, no link data should be handed to the front end script.
 	 *
 	 * @since 1.3.1
 	 *
@@ -877,10 +882,9 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 		$GLOBALS['post'] = get_post( $post_id );
 
 		// Render the content, the way a theme does.
-		$rendered = apply_filters( 'the_content', $GLOBALS['post']->post_content );
+		apply_filters( 'the_content', $GLOBALS['post']->post_content );
 
-		// Check does not contain the link data script tag.
-		$this->assertStringNotContainsString( '__iawmlf-post-loop-links', $rendered );
+		$this->assertNull( $this->get_loop_link_data() );
 
 		unset( $GLOBALS['post'] );
 	}
@@ -908,7 +912,7 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * @testdox When the check only option is selected, the HTML link output should still be rendered so links can be checked.
+	 * @testdox When the check only option is selected, the link data should still be handed to the front end script so links can be checked.
 	 *
 	 * @return void
 	 */
@@ -930,10 +934,9 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 		$GLOBALS['post'] = get_post( $post_id );
 
 		// Render the content, the way a theme does.
-		$rendered = apply_filters( 'the_content', $GLOBALS['post']->post_content );
+		apply_filters( 'the_content', $GLOBALS['post']->post_content );
 
-		// Check it still contains the link data script tag.
-		$this->assertStringContainsString( '__iawmlf-post-loop-links', $rendered );
+		$this->assertContains( 'https://from.post/content', array_column( (array) $this->get_loop_link_data(), 'href' ) );
 
 		unset( $GLOBALS['post'] );
 	}
@@ -1062,42 +1065,49 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * Extract the link data array from rendered HTML by parsing the span's
-	 * data-iawmlf-links attribute via DOMDocument (mirrors browser behaviour).
-	 *
-	 * @param string $rendered The rendered HTML.
+	 * The link data the controller hands to the front end script, null when it hands over none.
 	 *
 	 * @return array<int, array<string, mixed>>|null
 	 */
-	private function extract_link_data_from_rendered( string $rendered ): ?array {
-		$dom  = new \DOMDocument();
-		$prev = libxml_use_internal_errors( true );
-		$dom->loadHTML( '<?xml encoding="UTF-8"><body>' . $rendered . '</body>', LIBXML_NOERROR | LIBXML_NOWARNING );
-		libxml_clear_errors();
-		libxml_use_internal_errors( $prev );
+	private function get_loop_link_data(): ?array {
+		$this->controller->enqueue_frontend_script();
+		$this->controller->add_loop_link_data();
 
-		$xpath = new \DOMXPath( $dom );
-		$nodes = $xpath->query( "//span[contains(concat(' ', normalize-space(@class), ' '), ' __iawmlf-post-loop-links ')]" );
-
-		if ( ! $nodes || 0 === $nodes->length ) {
-			return null;
+		foreach ( (array) wp_scripts()->get_data( 'iawm-link-fixer-front-link-checker', 'before' ) as $script ) {
+			if ( is_string( $script ) && 1 === preg_match( '/^var iawmlfLoopLinks = (.+);$/s', $script, $matches ) ) {
+				return json_decode( $matches[1], true );
+			}
 		}
 
-		$node = $nodes->item( 0 );
-		$json = $node->getAttribute( 'data-iawmlf-links' );
-		$data = json_decode( $json, true );
+		return null;
+	}
 
-		return is_array( $data ) ? $data : null;
+	/**
+	 * Render the current post's content with the plugin's own the_content callbacks removed.
+	 *
+	 * @return string The rendered HTML.
+	 */
+	private function render_current_post_without_the_plugin(): string {
+		global $wp_filter;
+
+		foreach ( $wp_filter['the_content']->callbacks as $priority => $callbacks ) {
+			foreach ( $callbacks as $callback ) {
+				if ( is_array( $callback['function'] ) && $callback['function'][0] instanceof WP_Post_Controller ) {
+					remove_filter( 'the_content', $callback['function'], $priority );
+				}
+			}
+		}
+
+		return apply_filters( 'the_content', $GLOBALS['post']->post_content );
 	}
 
 	/**
 	 * Build a published post with the given markup and return the rendered content.
 	 *
-	 * Renders through the full the_content chain rather than do_blocks(), because
-	 * the link data span is appended at priority 12, after wpautop.
+	 * Renders through the full the_content chain, the way a theme does.
 	 *
 	 * @param string $content  The post content.
-	 * @param bool   $excluded Exclude the post, to capture the baseline with no span.
+	 * @param bool   $excluded Exclude the post from the link fixer.
 	 *
 	 * @return string The rendered HTML.
 	 */
@@ -1129,170 +1139,90 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * @testdox The link data output should use a span with the data-iawmlf-links attribute, not a script tag.
+	 * @testdox The link data should never be added to the post content, where an author can write a forged copy.
 	 *
 	 * @return void
 	 */
-	public function test_link_data_output_is_span_with_data_attribute(): void {
+	public function test_link_data_is_not_added_to_the_post_content(): void {
 		$rendered = $this->render_post_with_content( 'Hi <a href="https://example.com/page">a</a>' );
 
-		$this->assertStringContainsString( '<span', $rendered );
-		$this->assertStringContainsString( 'class="__iawmlf-post-loop-links"', $rendered );
-		$this->assertStringContainsString( 'data-iawmlf-links="', $rendered );
+		$this->assertNotNull( $this->get_loop_link_data(), 'The post should have link data to hand over.' );
+		$this->assertStringNotContainsString( 'iawmlf', $rendered );
 		$this->assertStringNotContainsString( '<script', $rendered );
 
 		unset( $GLOBALS['post'] );
 	}
 
 	/**
-	 * @testdox The link data span should include the hidden attribute so it is not exposed to the accessibility tree.
+	 * @testdox The link data should be printed in the footer, before the front end script that reads it.
 	 *
 	 * @return void
 	 */
-	public function test_link_data_output_includes_hidden_attribute(): void {
-		$rendered = $this->render_post_with_content( 'Hi <a href="https://example.com/page">a</a>' );
+	public function test_link_data_is_printed_before_the_front_end_script(): void {
+		$this->render_post_with_content( 'Hi <a href="https://example.com/printed">a</a>' );
 
-		$this->assertMatchesRegularExpression(
-			'/<span[^>]*\bhidden\b[^>]*class="__iawmlf-post-loop-links"|<span[^>]*class="__iawmlf-post-loop-links"[^>]*\bhidden\b/',
-			$rendered,
-			'The link data span should include the hidden attribute.'
+		// The controller the plugin registered, through its own hooks.
+		do_action( 'wp_enqueue_scripts' );
+		$footer = get_echo( 'wp_print_footer_scripts' );
+
+		unset( $GLOBALS['post'] );
+
+		$data_position   = strpos( $footer, 'var iawmlfLoopLinks = ' );
+		$script_position = strpos( $footer, 'assets/js/build/front_link_checker.js' );
+
+		$this->assertNotFalse( $data_position, 'The link data should be printed in the footer.' );
+		$this->assertNotFalse( $script_position, 'The front end script should be printed in the footer.' );
+		$this->assertLessThan( $script_position, $data_position, 'The link data should come before the script that reads it.' );
+		$this->assertStringContainsString( trim( wp_json_encode( 'https://example.com/printed' ), '"' ), $footer );
+	}
+
+	/**
+	 * @testdox A stored address that holds "</script>" should not be able to close the script element the link data is printed in.
+	 *
+	 * @return void
+	 */
+	public function test_link_data_cannot_close_the_script_element(): void {
+		global $wpdb;
+
+		update_option( Settings::FIXER_OPTION, Settings::FIXER_OPTION_REPLACE_LINK );
+
+		$url = 'https://example.com/?q=</script><script>alert(1)</script>&a=b';
+
+		$wpdb->insert(
+			Settings::get_link_table_name(),
+			array(
+				'url'             => $url,
+				'archived'        => '',
+				'checks'          => '[]',
+				'message'         => '',
+				'redirect_url'    => '',
+				'is_broken'       => 0,
+				'excluded'        => 0,
+				'archive_process' => 'done',
+			),
+			array( '%s', '%s', '%s', '%s', '%s', '%d', '%d', '%s' )
 		);
 
+		$link_id = (int) $wpdb->insert_id;
+
+		$post_id = self::factory()->post->create();
+		update_post_meta( $post_id, Settings::LINK_META_KEY, array( $link_id ) );
+
+		$GLOBALS['post'] = get_post( $post_id );
+		apply_filters( 'the_content', $GLOBALS['post']->post_content );
+
+		$data   = $this->get_loop_link_data();
+		$inline = implode( '', array_filter( (array) wp_scripts()->get_data( 'iawm-link-fixer-front-link-checker', 'before' ), 'is_string' ) );
+
 		unset( $GLOBALS['post'] );
+
+		$this->assertSame( array( $url ), array_column( (array) $data, 'href' ), 'The address should reach the script unchanged.' );
+		$this->assertStringNotContainsString( '<', $inline );
+		$this->assertStringNotContainsString( '&', $inline );
 	}
 
 	/**
-	 * @testdox The link data span should be appended after the post content so it does not hijack :first-child CSS rules.
-	 *
-	 * @return void
-	 */
-	public function test_link_data_output_is_appended_after_post_content(): void {
-		$rendered = $this->render_post_with_content( 'Hi <a href="https://example.com/page">a</a>' );
-
-		$content_position = strpos( $rendered, 'href="https://example.com/page"' );
-		$span_position    = strpos( $rendered, '__iawmlf-post-loop-links' );
-
-		$this->assertNotFalse( $content_position, 'Post content with the link should be in the rendered output.' );
-		$this->assertNotFalse( $span_position, 'The link data span should be in the rendered output.' );
-		$this->assertGreaterThan( $content_position, $span_position, 'The data span should appear after the post content.' );
-
-		unset( $GLOBALS['post'] );
-	}
-
-	/**
-	 * @testdox The link data should be parseable from the DOM via getAttribute, mirroring browser behaviour.
-	 *
-	 * @return void
-	 */
-	public function test_link_data_can_be_decoded_from_dom_document(): void {
-		$rendered = $this->render_post_with_content( 'Hi <a href="https://example.com/page">a</a>' );
-
-		$data = $this->extract_link_data_from_rendered( $rendered );
-
-		$this->assertNotNull( $data );
-		$this->assertIsArray( $data );
-		$this->assertContains( 'https://example.com/page', array_column( $data, 'href' ) );
-
-		unset( $GLOBALS['post'] );
-	}
-
-	/**
-	 * @testdox The link data span should survive a single pass of wp_kses_post with the data attribute intact.
-	 *
-	 * @return void
-	 */
-	public function test_link_data_survives_single_wp_kses_post_pass(): void {
-		$rendered = $this->render_post_with_content( 'Hi <a href="https://example.com/page">a</a>' );
-
-		$baseline = $this->extract_link_data_from_rendered( $rendered );
-		$this->assertNotNull( $baseline );
-
-		$kses     = wp_kses_post( $rendered );
-		$kses_data = $this->extract_link_data_from_rendered( $kses );
-
-		$this->assertNotNull( $kses_data, 'Span + data should survive a single wp_kses_post pass.' );
-		$this->assertSame( array_column( $baseline, 'href' ), array_column( $kses_data, 'href' ) );
-
-		unset( $GLOBALS['post'] );
-	}
-
-	/**
-	 * @testdox The link data span should survive multiple consecutive wp_kses_post passes (some themes wrap content more than once).
-	 *
-	 * @return void
-	 */
-	public function test_link_data_survives_multiple_wp_kses_post_passes(): void {
-		$rendered = $this->render_post_with_content( 'Hi <a href="https://example.com/page">a</a>' );
-
-		$baseline = $this->extract_link_data_from_rendered( $rendered );
-		$this->assertNotNull( $baseline );
-
-		$current = $rendered;
-		for ( $i = 0; $i < 5; $i++ ) {
-			$current = wp_kses_post( $current );
-		}
-
-		$kses_data = $this->extract_link_data_from_rendered( $current );
-
-		$this->assertNotNull( $kses_data, 'Span + data should survive 5 wp_kses_post passes.' );
-		$this->assertSame( array_column( $baseline, 'href' ), array_column( $kses_data, 'href' ) );
-
-		unset( $GLOBALS['post'] );
-	}
-
-	/**
-	 * @testdox The link data span should survive the full the_content filter chain followed by wp_kses_post (the case that broke in production).
-	 *
-	 * @return void
-	 */
-	public function test_link_data_survives_the_content_filter_chain(): void {
-		$rendered = $this->render_post_with_content( 'Hi <a href="https://example.com/page">a</a>' );
-
-		$baseline = $this->extract_link_data_from_rendered( $rendered );
-		$this->assertNotNull( $baseline );
-
-		$filtered = apply_filters( 'the_content', $rendered );
-		$kses     = wp_kses_post( $filtered );
-
-		$kses_data = $this->extract_link_data_from_rendered( $kses );
-
-		$this->assertNotNull( $kses_data, 'Span + data should survive the_content filter chain + wp_kses_post.' );
-		$this->assertSame( array_column( $baseline, 'href' ), array_column( $kses_data, 'href' ) );
-
-		// Critically: the JSON should not have leaked as visible text in the rendered output.
-		$dom  = new \DOMDocument();
-		$prev = libxml_use_internal_errors( true );
-		$dom->loadHTML( '<?xml encoding="UTF-8"><body>' . $kses . '</body>', LIBXML_NOERROR | LIBXML_NOWARNING );
-		libxml_clear_errors();
-		libxml_use_internal_errors( $prev );
-
-		$body_text = $dom->textContent;
-		$this->assertStringNotContainsString( 'href":', $body_text, 'JSON keys should not appear as visible text in the rendered output.' );
-
-		unset( $GLOBALS['post'] );
-	}
-
-	/**
-	 * @testdox The link data span should survive nested wp_kses_post wrapping (the category-template scenario).
-	 *
-	 * @return void
-	 */
-	public function test_link_data_survives_nested_wp_kses_post(): void {
-		$rendered = $this->render_post_with_content( 'Hi <a href="https://example.com/page">a</a>' );
-
-		// Simulate a theme that wraps the rendered output in additional kses.
-		$nested = wp_kses_post( '<div class="entry-content">' . wp_kses_post( $rendered ) . '</div>' );
-
-		$kses_data = $this->extract_link_data_from_rendered( $nested );
-
-		$this->assertNotNull( $kses_data, 'Span + data should survive nested wp_kses_post wrapping.' );
-		$this->assertNotEmpty( array_column( $kses_data, 'href' ) );
-
-		unset( $GLOBALS['post'] );
-	}
-
-	/**
-	 * Data provider: URLs containing characters that historically broke escaping or kses round-trips.
+	 * Data provider: URLs containing characters that historically broke escaping.
 	 *
 	 * @return array<string, array{0: string}>
 	 */
@@ -1309,7 +1239,7 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 	}
 
 	/**
-	 * @testdox The link data span should round-trip URLs containing characters that stress JSON encoding and kses.
+	 * @testdox The link data should hand over URLs that stress JSON encoding exactly as they are stored.
 	 *
 	 * @dataProvider provide_special_chars_in_urls
 	 *
@@ -1317,38 +1247,30 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 	 *
 	 * @return void
 	 */
-	public function test_link_data_survives_kses_with_special_chars_in_url( string $href_in_html ): void {
-		$content  = sprintf( 'Edge case <a href="%s">link</a>', esc_url( $href_in_html ) );
-		$rendered = $this->render_post_with_content( $content );
+	public function test_link_data_round_trips_special_chars_in_url( string $href_in_html ): void {
+		$this->render_post_with_content( sprintf( 'Edge case <a href="%s">link</a>', esc_url( $href_in_html ) ) );
 
-		$baseline = $this->extract_link_data_from_rendered( $rendered );
-		$this->assertNotNull( $baseline, 'Should be able to extract link data from initial render.' );
-		$this->assertNotEmpty( array_column( $baseline, 'href' ) );
-
-		// Run through three kses passes — the kses+attribute path should be lossless regardless of payload.
-		$current = $rendered;
-		for ( $i = 0; $i < 3; $i++ ) {
-			$current = wp_kses_post( $current );
+		$stored = array();
+		foreach ( ( new Link_Repository() )->get_links_for_post( get_the_ID(), true )->get_links() as $link ) {
+			$stored[] = $link->get_href();
 		}
 
-		$kses_data = $this->extract_link_data_from_rendered( $current );
-
-		$this->assertNotNull( $kses_data, 'Span + data should survive 3 wp_kses_post passes for this payload.' );
+		$this->assertNotEmpty( $stored, 'The link should have been stored when the post was saved.' );
 		$this->assertSame(
-			array_column( $baseline, 'href' ),
-			array_column( $kses_data, 'href' ),
-			'The href set should be byte-identical before and after multiple kses passes.'
+			$stored,
+			array_column( (array) $this->get_loop_link_data(), 'href' ),
+			'The hrefs handed to the script should be byte-identical to the stored ones.'
 		);
 
 		unset( $GLOBALS['post'] );
 	}
 
 	/**
-	 * Classic Editor content shapes, covering every way the content can end.
+	 * Content shapes, covering every way Classic Editor content can end, and block editor content.
 	 *
 	 * @return array<string, array{0: string}>
 	 */
-	public function classicContentEndingProvider(): array {
+	public function contentShapeProvider(): array {
 		$link = '<a href="https://example.com/page">example</a>';
 
 		return array(
@@ -1358,110 +1280,41 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 			'two trailing blank lines'  => array( "Last word with a {$link}.\n\n\n" ),
 			'trailing spaces and tabs'  => array( "Last word with a {$link}.\n  \t " ),
 			'windows line endings'      => array( "Intro with a {$link}.\r\n\r\nLast word.\r\n" ),
+			'authored line break'       => array( "One\nTwo with a {$link}.\n" ),
 			'ends with a list'          => array( "Intro with a {$link}.\n\n<ul>\n<li>One</li>\n<li>Two</li>\n</ul>\n" ),
 			'ends with a blockquote'    => array( "Intro with a {$link}.\n\n<blockquote>Quoted.</blockquote>\n" ),
 			'ends with an inline image' => array( "Last word with a {$link} <img src=\"https://example.com/i.png\" alt=\"\" />\n" ),
+			'block editor content'      => array(
+				"<!-- wp:paragraph -->\n<p>First with a {$link}.</p>\n<!-- /wp:paragraph -->\n\n"
+				. "<!-- wp:paragraph -->\n<p>Last word.</p>\n<!-- /wp:paragraph -->\n",
+			),
 		);
 	}
 
 	/**
-	 * @testdox The link data span should never make wpautop render the content's trailing newline as a visible line break.
+	 * @testdox The content should render exactly as it does without the plugin, whatever its shape. (#346)
 	 *
-	 * @dataProvider classicContentEndingProvider
+	 * @dataProvider contentShapeProvider
 	 *
 	 * @param string $content The post content.
 	 *
 	 * @return void
 	 */
-	public function test_link_data_span_does_not_introduce_a_line_break( string $content ): void {
+	public function test_the_rendered_content_is_the_same_as_without_the_plugin( string $content ): void {
 		$rendered = $this->render_post_with_content( $content );
 
-		$this->assertStringContainsString( '__iawmlf-post-loop-links', $rendered, 'The span should have been rendered.' );
-		$this->assertStringNotContainsString( '<br />', $rendered, 'The span should not cause wpautop to add a line break.' );
+		$this->assertNotNull( $this->get_loop_link_data(), 'The post should have link data to hand over.' );
+		$this->assertSame( $this->render_current_post_without_the_plugin(), $rendered );
+
+		unset( $GLOBALS['post'] );
 	}
 
 	/**
-	 * @testdox Adding the link data span should change nothing else about the rendered content.
-	 *
-	 * @dataProvider classicContentEndingProvider
-	 *
-	 * @param string $content The post content.
+	 * @testdox When the same post is rendered more than once in a loop, its links should be handed over only once.
 	 *
 	 * @return void
 	 */
-	public function test_link_data_span_is_the_only_change_to_the_rendered_content( string $content ): void {
-		$with_span = $this->render_post_with_content( $content );
-		$baseline  = $this->render_post_with_content( $content, true );
-
-		$this->assertStringNotContainsString( '__iawmlf-post-loop-links', $baseline, 'The excluded post should render no span.' );
-
-		$stripped = preg_replace( '#<span hidden class="__iawmlf-post-loop-links"[^>]*></span>#', '', $with_span );
-
-		$this->assertNotSame( $with_span, $stripped, 'There should have been a span to strip out.' );
-		$this->assertSame( $baseline, $stripped, 'Removing the span should give back the unmodified rendering.' );
-	}
-
-	/**
-	 * @testdox The link data span should be the very last thing in the rendered content, outside the final paragraph.
-	 *
-	 * @return void
-	 */
-	public function test_link_data_span_is_the_last_thing_in_the_rendered_content(): void {
-		$rendered = $this->render_post_with_content(
-			"Intro.\n\nLast word with a <a href=\"https://example.com/page\">example</a>.\n"
-		);
-
-		$this->assertMatchesRegularExpression(
-			'#</p>\s*<span hidden class="__iawmlf-post-loop-links"[^>]*></span>$#',
-			$rendered,
-			'The span should be appended after the fully rendered content, with nothing after it.'
-		);
-	}
-
-	/**
-	 * @testdox A line break the author actually wrote should still be rendered.
-	 *
-	 * @return void
-	 */
-	public function test_an_authored_line_break_is_preserved(): void {
-		$rendered = $this->render_post_with_content(
-			"One\nTwo with a <a href=\"https://example.com/page\">example</a>.\n"
-		);
-
-		$this->assertStringContainsString( 'One<br />', $rendered, "The author's own single newline should still become a line break." );
-		$this->assertStringContainsString( '__iawmlf-post-loop-links', $rendered );
-	}
-
-	/**
-	 * @testdox Block editor content should be rendered exactly as it would be without the plugin, with the span appended at the end.
-	 *
-	 * @return void
-	 */
-	public function test_block_editor_content_is_not_reformatted_around_the_span(): void {
-		$content = "<!-- wp:paragraph -->\n<p>First with a <a href=\"https://example.com/page\">example</a>.</p>\n<!-- /wp:paragraph -->\n\n"
-			. "<!-- wp:paragraph -->\n<p>Last word.</p>\n<!-- /wp:paragraph -->\n";
-
-		$with_span = $this->render_post_with_content( $content );
-		$baseline  = $this->render_post_with_content( $content, true );
-
-		$this->assertStringContainsString( '__iawmlf-post-loop-links', $with_span );
-		$this->assertStringNotContainsString( '<br />', $with_span );
-		$this->assertStringNotContainsString(
-			'<p><span hidden class="__iawmlf-post-loop-links"',
-			$with_span,
-			'The span should never be wrapped in a paragraph of its own.'
-		);
-
-		$stripped = preg_replace( '#<span hidden class="__iawmlf-post-loop-links"[^>]*></span>#', '', $with_span );
-		$this->assertSame( $baseline, $stripped, 'Removing the span should give back the unmodified rendering.' );
-	}
-
-	/**
-	 * @testdox When the same post is rendered more than once in a loop, the link data span should be output only once.
-	 *
-	 * @return void
-	 */
-	public function test_the_span_is_output_once_when_the_same_post_repeats_in_a_loop(): void {
+	public function test_links_are_handed_over_once_when_the_same_post_repeats_in_a_loop(): void {
 		update_option( Settings::FIXER_OPTION, Settings::FIXER_OPTION_REPLACE_LINK );
 
 		$post_id = self::factory()->post->create();
@@ -1475,23 +1328,21 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 
 		$GLOBALS['post'] = get_post( $post_id );
 
-		$output = '';
 		for ( $i = 0; $i < 3; $i++ ) {
-			$output .= apply_filters( 'the_content', $GLOBALS['post']->post_content );
+			apply_filters( 'the_content', $GLOBALS['post']->post_content );
 		}
 
-		$this->assertSame( 1, substr_count( $output, '__iawmlf-post-loop-links' ), 'The same post should contribute one span, however many times it is rendered.' );
-		$this->assertStringNotContainsString( '<br />', $output );
+		$this->assertSame( array( 'https://example.com/loop' ), array_column( (array) $this->get_loop_link_data(), 'href' ) );
 
 		unset( $GLOBALS['post'] );
 	}
 
 	/**
-	 * @testdox Building the post's excerpt first must not stop the visible content render emitting the link data span.
+	 * @testdox Building the post's excerpt first must not stop the visible content render handing over the link data.
 	 *
 	 * @return void
 	 */
-	public function test_excerpt_generation_does_not_consume_the_span(): void {
+	public function test_excerpt_generation_does_not_consume_the_link_data(): void {
 		update_option( Settings::FIXER_OPTION, Settings::FIXER_OPTION_REPLACE_LINK );
 
 		$post_id = self::factory()->post->create();
@@ -1508,28 +1359,28 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 
 		// wp_trim_excerpt() runs the_content to build an auto excerpt. Themes and
 		// SEO plugins do this in wp_head, before the content is ever rendered.
-		$excerpt = get_the_excerpt( $post_id );
+		get_the_excerpt( $post_id );
 
-		$this->assertStringNotContainsString( '__iawmlf-post-loop-links', $excerpt, 'The excerpt should never carry the payload span.' );
+		$this->assertNull( $this->get_loop_link_data(), 'An excerpt holds no links, so it should hand over no link data.' );
 
-		// The visible render still has to emit it.
-		$rendered = apply_filters( 'the_content', $GLOBALS['post']->post_content );
+		// The visible render still has to hand it over.
+		apply_filters( 'the_content', $GLOBALS['post']->post_content );
 
-		$this->assertStringContainsString(
-			'__iawmlf-post-loop-links',
-			$rendered,
-			'Building the excerpt must not use up the post\'s one span.'
+		$this->assertSame(
+			array( 'https://example.com/excerpt-race' ),
+			array_column( (array) $this->get_loop_link_data(), 'href' ),
+			'Building the excerpt must not mark the post as done.'
 		);
 
 		unset( $GLOBALS['post'] );
 	}
 
 	/**
-	 * @testdox Every distinct post in a loop should get its own link data span, and none of them should gain a line break.
+	 * @testdox The links of every distinct post in a loop should be handed over.
 	 *
 	 * @return void
 	 */
-	public function test_each_distinct_post_in_a_loop_gets_its_own_span(): void {
+	public function test_the_links_of_each_distinct_post_in_a_loop_are_handed_over(): void {
 		update_option( Settings::FIXER_OPTION, Settings::FIXER_OPTION_REPLACE_LINK );
 
 		$post_ids = array();
@@ -1545,16 +1396,19 @@ class Test_WP_Post_Controller extends \WP_UnitTestCase {
 			$post_ids[] = $post_id;
 		}
 
-		$output = '';
 		foreach ( $post_ids as $post_id ) {
 			$GLOBALS['post'] = get_post( $post_id );
-			$output         .= apply_filters( 'the_content', $GLOBALS['post']->post_content );
+			apply_filters( 'the_content', $GLOBALS['post']->post_content );
 		}
+
+		$hrefs = array_column( (array) $this->get_loop_link_data(), 'href' );
 
 		unset( $GLOBALS['post'] );
 
-		$this->assertSame( 3, substr_count( $output, '__iawmlf-post-loop-links' ), 'Each post in the loop should contribute exactly one span.' );
-		$this->assertStringNotContainsString( '<br />', $output );
+		$this->assertSame(
+			array( 'https://example.com/loop-1', 'https://example.com/loop-2', 'https://example.com/loop-3' ),
+			$hrefs
+		);
 	}
 
 	/**

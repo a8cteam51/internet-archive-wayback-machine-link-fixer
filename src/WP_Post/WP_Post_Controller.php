@@ -38,6 +38,20 @@ class WP_Post_Controller {
 	private $link_repository;
 
 	/**
+	 * The links of the posts rendered on the page, by link id.
+	 *
+	 * @var Link[]
+	 */
+	private $loop_links = array();
+
+	/**
+	 * The ids of the posts whose links are in $loop_links.
+	 *
+	 * @var integer[]
+	 */
+	private $loop_posts = array();
+
+	/**
 	 * Creates a new instance of the post handler.
 	 */
 	public function __construct() {
@@ -62,9 +76,9 @@ class WP_Post_Controller {
 		add_action( 'save_post', array( $this, 'on_save_post_process_post_links' ), 10, 3 );
 		add_action( 'save_post', array( $this, 'on_save_post_process_own_post' ), 10, 3 );
 		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_frontend_script' ) );
-		// Priority 12 puts this after wpautop, which would otherwise reformat the
-		// content around the span it appends (#346).
-		add_filter( 'the_content', array( $this, 'append_link_data' ), 12 );
+		add_filter( 'the_content', array( $this, 'collect_loop_link_data' ) );
+		// Priority 9 runs after every post is rendered and before WordPress prints the footer scripts at 10.
+		add_action( 'wp_print_footer_scripts', array( $this, 'add_loop_link_data' ), 9 );
 	}
 
 	/**
@@ -285,10 +299,9 @@ class WP_Post_Controller {
 	}
 
 	/**
-	 * Append the post's link data to the rendered content, once per post.
+	 * Collects the link data of each post rendered on the page, once per post.
 	 *
-	 * Runs on the_content at priority 12, after wpautop, so the span cannot
-	 * change how the content around it is formatted (#346).
+	 * Authors control post content, so the link data must never travel in it.
 	 *
 	 * @since 1.5.0
 	 *
@@ -296,15 +309,13 @@ class WP_Post_Controller {
 	 *
 	 * @return string
 	 */
-	public function append_link_data( string $content ): string {
-		// A scan renders content to find links - the payload span has no place in that.
+	public function collect_loop_link_data( string $content ): string {
+		// A scan renders content to find links, and needs no link data.
 		if ( Content_Scanner::is_rendering() ) {
 			return $content;
 		}
 
-		// wp_trim_excerpt() runs the_content to build an auto excerpt, then strips
-		// the tags back off. Answering it would burn the post's one span on output
-		// nobody sees, leaving the real render with none.
+		// wp_trim_excerpt() runs the_content, then strips the links, so an excerpt needs no link data.
 		if ( doing_filter( 'get_the_excerpt' ) ) {
 			return $content;
 		}
@@ -313,12 +324,10 @@ class WP_Post_Controller {
 			return $content;
 		}
 
-		static $posts = array();
-
 		$post_id = get_the_ID();
 
 		// If the ID is not set, or is in the array, return.
-		if ( ! is_numeric( $post_id ) || in_array( $post_id, $posts, true ) ) {
+		if ( ! is_numeric( $post_id ) || in_array( $post_id, $this->loop_posts, true ) ) {
 			return $content;
 		}
 
@@ -328,7 +337,7 @@ class WP_Post_Controller {
 		}
 
 		// Add the post id to the array.
-		$posts[] = $post_id;
+		$this->loop_posts[] = $post_id;
 
 		// If not a post or a an allowed post type, return.
 		$post = get_post( $post_id );
@@ -336,18 +345,30 @@ class WP_Post_Controller {
 			return $content;
 		}
 
-		// Compile the data.
-		$links = $this->link_repository->get_links_for_post( $post_id, true );
-
-		if ( $links->is_empty() ) {
-			return $content;
+		foreach ( $this->link_repository->get_links_for_post( $post_id, true )->get_links() as $link ) {
+			$this->loop_links[ (int) $link->get_id() ] = $link;
 		}
 
-		// Encode with all JSON_HEX_* flags.
-		$json      = wp_json_encode( $links, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
-		$html_data = '<span hidden class="__iawmlf-post-loop-links" data-iawmlf-links="' . esc_attr( $json ) . '"></span>';
+		return $content;
+	}
 
-		return $content . $html_data;
+	/**
+	 * Hands the collected link data to the front end script.
+	 *
+	 * @return void
+	 */
+	public function add_loop_link_data(): void {
+		$handle = 'iawm-link-fixer-front-link-checker';
+
+		if ( empty( $this->loop_links ) || ! wp_script_is( $handle, 'enqueued' ) ) {
+			return;
+		}
+
+		$json = wp_json_encode( array_values( $this->loop_links ), JSON_HEX_TAG | JSON_HEX_AMP );
+
+		wp_add_inline_script( $handle, 'var iawmlfLoopLinks = ' . $json . ';', 'before' );
+
+		$this->loop_links = array();
 	}
 
 	/**
